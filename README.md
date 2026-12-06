@@ -28,8 +28,6 @@ Try the particle disintegration effect on the Relief 3D **"R"** logo right in yo
 
 <a href="https://raw.githack.com/rsy373/Image-disintegration-effect/84ab16316315aec027b84baafd117444ad7f7cc6/examples/standalone-preview.html" target="_blank" rel="noopener noreferrer"><strong>Launch Live Demo →</strong></a>
 
-*(Tip: `Cmd+Click` / middle-click on GitHub if your browser opens links in the same tab, since GitHub's Markdown sanitizer strips `target="_blank"`. Or if you have GitHub Pages enabled on `main`, open `https://rsy373.github.io/Image-disintegration-effect/examples/standalone-preview.html`.)*
-
 ---
 
 ## Repository Contents (Minimal 9-File Footprint)
