@@ -1,0 +1,289 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Particle Logo Disintegration — Live Demo</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    html, body {
+      width: 100%;
+      height: 100%;
+      background: #FFFFFF;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      overflow: hidden;
+    }
+    #logo-stage {
+      width: min(88vw, 88vh, 560px);
+      height: min(88vw, 88vh, 560px);
+      background: #FFFFFF;
+      touch-action: none;
+      cursor: grab;
+      user-select: none;
+    }
+    #logo-stage:active {
+      cursor: grabbing;
+    }
+  </style>
+</head>
+<body>
+  <div id="logo-stage"></div>
+
+  <script type="module">
+    import * as THREE from 'https://unpkg.com/three@0.174.0/build/three.module.js';
+
+    const CONFIG = {
+      imageSrc: './original-logo-r.jpg',
+      sampleGrid: 640,
+      pointSize: 2.6,
+      scatterStrength: 0.40,
+      curlSpeed: 0.25,
+      noiseScale: 2.35,
+      wakeDecay: 0.11,
+      wakeRadius: 0.10,
+      pointerLerp: 0.10,
+      introDurationSec: 1.35,
+      zDepth: 0.06,
+      includeGroundShadow: true,
+      bgCutoffLum: 243,
+      baseCameraZ: 2.75,
+    };
+
+    const VERTEX_SHADER = `
+      precision highp float;
+      attribute vec3 aColor;
+      attribute float aAlpha;
+      attribute float aEdgeFactor;
+      attribute float aSeed;
+      attribute float aShadow;
+      attribute float aReliefZ;
+      uniform float uTime, uIntro, uPixelRatio, uPointSize, uNoiseScale, uCurlSpeed, uScatterStrength, uPointerStrength;
+      uniform vec2 uPlaneSize, uPointer, uTilt;
+      uniform sampler2D uTouchTexture;
+      varying vec3 vColor;
+      varying float vAlpha, vScatter, vShadow;
+
+      vec3 mod289(vec3 x){return x-floor(x*(1.0/289.0))*289.0;}
+      vec4 mod289(vec4 x){return x-floor(x*(1.0/289.0))*289.0;}
+      vec4 permute(vec4 x){return mod289(((x*34.0)+1.0)*x);}
+      vec4 taylorInvSqrt(vec4 r){return 1.79284291400159-0.85373472095314*r;}
+      float snoise(vec3 v){
+        const vec2 C=vec2(1.0/6.0,1.0/3.0);const vec4 D=vec4(0.0,0.5,1.0,2.0);
+        vec3 i=floor(v+dot(v,C.yyy));vec3 x0=v-i+dot(i,C.xxx);
+        vec3 g=step(x0.yzx,x0.xyz);vec3 l=1.0-g;vec3 i1=min(g.xyz,l.zxy);vec3 i2=max(g.xyz,l.zxy);
+        vec3 x1=x0-i1+C.xxx;vec3 x2=x0-i2+C.yyy;vec3 x3=x0-D.yyy;i=mod289(i);
+        vec4 p=permute(permute(permute(i.z+vec4(0.0,i1.z,i2.z,1.0))+i.y+vec4(0.0,i1.y,i2.y,1.0))+i.x+vec4(0.0,i1.x,i2.x,1.0));
+        float n_=0.142857142857;vec3 ns=n_*D.wyz-D.xzx;vec4 j=p-49.0*floor(p*ns.z*ns.z);
+        vec4 x_=floor(j*ns.z);vec4 y_=floor(j-7.0*x_);vec4 x=x_*ns.x+ns.yyyy;vec4 y=y_*ns.x+ns.yyyy;
+        vec4 h=1.0-abs(x)-abs(y);vec4 b0=vec4(x.xy,y.xy);vec4 b1=vec4(x.zw,y.zw);
+        vec4 s0=floor(b0)*2.0+1.0;vec4 s1=floor(b1)*2.0+1.0;vec4 sh=-step(h,vec4(0.0));
+        vec4 a0=b0.xzyw+s0.xzyw*sh.xxyy;vec4 a1=b1.xzyw+s1.xzyw*sh.zzww;
+        vec3 p0=vec3(a0.xy,h.x);vec3 p1=vec3(a0.zw,h.y);vec3 p2=vec3(a1.xy,h.z);vec3 p3=vec3(a1.zw,h.w);
+        vec4 norm=taylorInvSqrt(vec4(dot(p0,p0),dot(p1,p1),dot(p2,p2),dot(p3,p3)));
+        p0*=norm.x;p1*=norm.y;p2*=norm.z;p3*=norm.w;
+        vec4 m=max(0.6-vec4(dot(x0,x0),dot(x1,x1),dot(x2,x2),dot(x3,x3)),0.0);m=m*m;
+        return 42.0*dot(m*m,vec4(dot(p0,x0),dot(p1,x1),dot(p2,x2),dot(p3,x3)));
+      }
+      vec3 snoiseVec3(vec3 x){return vec3(snoise(x),snoise(vec3(x.y-19.1,x.z+33.4,x.x+47.2)),snoise(vec3(x.z+74.2,x.x-12.4,x.y+94.4)));}
+      vec3 curlNoise(vec3 p){
+        const float e=0.12;vec3 dx=vec3(e,0,0),dy=vec3(0,e,0),dz=vec3(0,0,e);
+        vec3 px0=snoiseVec3(p-dx),px1=snoiseVec3(p+dx),py0=snoiseVec3(p-dy),py1=snoiseVec3(p+dy),pz0=snoiseVec3(p-dz),pz1=snoiseVec3(p+dz);
+        vec3 res=vec3(py1.z-py0.z-pz1.y+pz0.y,pz1.x-pz0.x-px1.z+px0.z,px1.y-px0.y-py1.x+py0.x);
+        float len=length(res);return len>0.0001?res/len:vec3(0,1,0);
+      }
+      void main(){
+        vColor=aColor;vAlpha=aAlpha;vShadow=aShadow;
+        vec3 pos=position;
+        vec2 touchUv=vec2((pos.x/uPlaneSize.x)+0.5,(pos.y/uPlaneSize.y)+0.5);
+        vec3 touch=texture2D(uTouchTexture,clamp(touchUv,0.0,1.0)).rgb;
+        float wakeForce=smoothstep(0.03,1.0,touch.b);
+        vec2 wakeVel=(touch.rg-0.5)*2.0;
+        float pointerDist=length(pos.xy-uPointer);
+        float hoverForce=smoothstep(0.24,0.0,pointerDist)*uPointerStrength*0.16;
+        float totalForce=clamp(wakeForce*0.72+hoverForce,0.0,0.9);
+        float introDispersion=1.0-(1.0-pow(1.0-clamp(uIntro,0.0,1.0),3.0));
+        float activeDepth=clamp(totalForce*1.5+introDispersion,0.0,1.0);
+        vec3 curl=vec3(0.0);
+        if(activeDepth>0.001){curl=curlNoise(pos*uNoiseScale+vec3(0.0,0.0,uTime*uCurlSpeed));}
+        vec3 introOffset=(curl*1.15+vec3(0.0,0.0,(aSeed-0.5)*0.9))*introDispersion;
+        vec2 radialDir=pointerDist>0.0001?normalize(pos.xy-uPointer):vec2(0.0,1.0);
+        vec3 scatterOffset=(curl*(0.55+aSeed*0.55)+vec3(wakeVel*0.45+radialDir*0.16,0.25+aSeed*0.35))*totalForce*uScatterStrength*(1.0-aShadow*0.55);
+        pos.z+=aReliefZ*activeDepth;
+        pos.xy+=uTilt*(aReliefZ*0.35)*clamp(totalForce*2.0,0.0,1.0);
+        vScatter=clamp(totalForce+introDispersion*0.85,0.0,1.0);
+        vec4 mvPosition=modelViewMatrix*vec4(pos+introOffset+scatterOffset,1.0);
+        gl_Position=projectionMatrix*mvPosition;
+        gl_PointSize=clamp(uPointSize*uPixelRatio*(1.0+totalForce*0.4)*(2.4/max(-mvPosition.z,0.5)),1.0,8.0);
+      }
+    `;
+
+    const FRAGMENT_SHADER = `
+      precision highp float;
+      varying vec3 vColor;
+      varying float vAlpha, vScatter, vShadow;
+      void main(){
+        vec2 coord=gl_PointCoord-vec2(0.5);
+        float dist=length(coord);
+        if(dist>0.5)discard;
+        float circle=1.0-smoothstep(mix(0.36,0.14,clamp(vScatter*1.4,0.0,1.0)),0.5,dist);
+        vec3 color=mix(vColor,vec3(0.42,0.45,0.50),clamp(vScatter*0.45,0.0,0.5));
+        float alpha=vAlpha*circle*(1.0-clamp(vScatter*0.28,0.0,0.28))*mix(1.0,0.6,vShadow);
+        if(alpha<0.01)discard;
+        gl_FragColor=vec4(color,alpha);
+      }
+    `;
+
+    const stage = document.getElementById('logo-stage');
+    const PLANE = 1.9, TEX_SIZE = 128, WAKE_IDLE_MS = 2200;
+    const wakeCanvas = document.createElement('canvas');
+    wakeCanvas.width = TEX_SIZE; wakeCanvas.height = TEX_SIZE;
+    const wakeCtx = wakeCanvas.getContext('2d');
+    wakeCtx.fillStyle = 'rgb(128,128,0)'; wakeCtx.fillRect(0, 0, TEX_SIZE, TEX_SIZE);
+
+    const ptr = { x: 0, y: 0, nx: 0.5, ny: 0.5, pnx: 0.5, pny: 0.5, active: false, strength: 0, tx: 0, ty: 0, lastWake: 0 };
+    let ensureLoop = null;
+    function onMove(cx, cy, boost) {
+      const rect = stage.getBoundingClientRect();
+      if (!rect.width || !rect.height) return;
+      const nx = THREE.MathUtils.clamp((cx - rect.left) / rect.width, 0, 1);
+      const ny = THREE.MathUtils.clamp(1 - (cy - rect.top) / rect.height, 0, 1);
+      const vx = THREE.MathUtils.clamp((nx - ptr.pnx) * 14, -1, 1);
+      const vy = THREE.MathUtils.clamp((ny - ptr.pny) * 14, -1, 1);
+      ptr.pnx = ptr.nx; ptr.pny = ptr.ny; ptr.nx = nx; ptr.ny = ny;
+      ptr.x = (nx - 0.5) * PLANE; ptr.y = (ny - 0.5) * PLANE; ptr.active = true;
+      ptr.lastWake = performance.now();
+      const b = Math.max(0.18, Math.min(0.85, Math.hypot(vx, vy) * 0.55 + boost));
+      const x = nx * TEX_SIZE, y = (1 - ny) * TEX_SIZE, r = TEX_SIZE * CONFIG.wakeRadius;
+      const rc = Math.round(THREE.MathUtils.clamp(0.5 + vx * 0.5, 0, 1) * 255);
+      const gc = Math.round(THREE.MathUtils.clamp(0.5 + vy * 0.5, 0, 1) * 255);
+      const g = wakeCtx.createRadialGradient(x, y, 0, x, y, r);
+      g.addColorStop(0, `rgba(${rc},${gc},255,${Math.min(0.65, b)})`);
+      g.addColorStop(0.55, `rgba(${rc},${gc},200,${Math.min(0.32, b * 0.45)})`);
+      g.addColorStop(1, 'rgba(128,128,0,0)');
+      wakeCtx.fillStyle = g; wakeCtx.beginPath(); wakeCtx.arc(x, y, r, 0, Math.PI * 2); wakeCtx.fill();
+      if (ensureLoop) ensureLoop();
+    }
+    stage.addEventListener('pointermove', (e) => onMove(e.clientX, e.clientY, 0.14), { passive: true });
+    stage.addEventListener('pointerdown', (e) => onMove(e.clientX, e.clientY, 0.32), { passive: true });
+    stage.addEventListener('pointerleave', () => { ptr.active = false; }, { passive: true });
+
+    const img = new Image();
+    img.crossOrigin = 'anonymous';
+    img.onload = () => {
+      const G = CONFIG.sampleGrid;
+      const c = document.createElement('canvas'); c.width = G; c.height = G;
+      const ctx = c.getContext('2d', { willReadFrequently: true });
+      ctx.fillStyle = '#FFFFFF'; ctx.fillRect(0, 0, G, G); ctx.drawImage(img, 0, 0, G, G);
+      const data = ctx.getImageData(0, 0, G, G).data;
+      const lum = new Float32Array(G * G);
+      for (let i = 0; i < G * G; i++) lum[i] = data[i * 4] * 0.299 + data[i * 4 + 1] * 0.587 + data[i * 4 + 2] * 0.114;
+
+      const pos = [], col = [], alp = [], edg = [], sed = [], shd = [], rlz = [];
+      const span = Math.max(2, Math.round((G / 1024) * 3));
+      for (let y = 0; y < G; y++) {
+        for (let x = 0; x < G; x++) {
+          const i = y * G + x, o = i * 4, l = lum[i];
+          if (data[o + 3] < 25 || l > CONFIG.bgCutoffLum) continue;
+          const minN = Math.min(lum[y * G + Math.max(0, x - span)], lum[y * G + Math.min(G - 1, x + span)], lum[Math.max(0, y - span) * G + x], lum[Math.min(G - 1, y + span) * G + x]);
+          const maxN = Math.max(lum[y * G + Math.max(0, x - span)], lum[y * G + Math.min(G - 1, x + span)], lum[Math.max(0, y - span) * G + x], lum[Math.min(G - 1, y + span) * G + x]);
+          const isFringe = minN < 110 && maxN > 165 && l > minN + 16;
+          const isSh = !isFringe && l > 215;
+          if (isSh && !CONFIG.includeGroundShadow) continue;
+          let r = data[o] / 255, g = data[o + 1] / 255, b = data[o + 2] / 255, a = 1;
+          if (isFringe) {
+            const dt = minN / 255; r = dt; g = dt; b = dt;
+            a = Math.max(0.05, Math.min(1, ((maxN - l) / Math.max(maxN - minN, 1)) * 0.65));
+          } else if (isSh) a = Math.min(0.55, (245 - l) / 36);
+          pos.push((x / (G - 1) - 0.5) * PLANE, (0.5 - y / (G - 1)) * PLANE, 0);
+          col.push(r, g, b); alp.push(a); edg.push(isSh ? 0 : (maxN > 228 ? 1 : 0));
+          sed.push(Math.abs(Math.sin(x * 12.9898 + y * 78.233) * 43758.5453) % 1);
+          shd.push(isSh ? 1 : 0);
+          rlz.push(isSh ? -CONFIG.zDepth * 0.2 : (0.25 + (1 - Math.min(1, l / 215)) * 0.75) * CONFIG.zDepth);
+        }
+      }
+
+      const renderer = new THREE.WebGLRenderer({ alpha: true, antialias: true, powerPreference: 'high-performance' });
+      const dpr = Math.min(window.devicePixelRatio || 1, 2);
+      renderer.setPixelRatio(dpr);
+      renderer.setClearColor(0x000000, 0);
+      renderer.domElement.style.width = '100%';
+      renderer.domElement.style.height = '100%';
+      renderer.domElement.style.display = 'block';
+      stage.appendChild(renderer.domElement);
+
+      const scene = new THREE.Scene();
+      const camera = new THREE.PerspectiveCamera(34, 1, 0.1, 20);
+      let mat = null;
+      const sync = () => {
+        const w = Math.max(stage.clientWidth, 1), h = Math.max(stage.clientHeight, 1);
+        renderer.setSize(w, h, false); camera.aspect = w / h;
+        camera.position.z = CONFIG.baseCameraZ / Math.min(1, camera.aspect);
+        camera.updateProjectionMatrix();
+        if (mat) {
+          const frustumH = 2 * camera.position.z * Math.tan((17 * Math.PI) / 180);
+          const spacingPx = (PLANE / (G - 1)) * (h / frustumH);
+          mat.uniforms.uPointSize.value = Math.max(CONFIG.pointSize, spacingPx * 2.85);
+        }
+      };
+      sync(); new ResizeObserver(sync).observe(stage);
+
+      const geo = new THREE.BufferGeometry();
+      geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+      geo.setAttribute('aColor', new THREE.Float32BufferAttribute(col, 3));
+      geo.setAttribute('aAlpha', new THREE.Float32BufferAttribute(alp, 1));
+      geo.setAttribute('aEdgeFactor', new THREE.Float32BufferAttribute(edg, 1));
+      geo.setAttribute('aSeed', new THREE.Float32BufferAttribute(sed, 1));
+      geo.setAttribute('aShadow', new THREE.Float32BufferAttribute(shd, 1));
+      geo.setAttribute('aReliefZ', new THREE.Float32BufferAttribute(rlz, 1));
+
+      const touchTex = new THREE.CanvasTexture(wakeCanvas);
+      touchTex.minFilter = THREE.LinearFilter;
+      touchTex.magFilter = THREE.LinearFilter;
+
+      mat = new THREE.ShaderMaterial({
+        vertexShader: VERTEX_SHADER, fragmentShader: FRAGMENT_SHADER,
+        transparent: true, depthWrite: false, blending: THREE.NormalBlending,
+        uniforms: {
+          uTime: { value: 0 }, uIntro: { value: 0 }, uPixelRatio: { value: dpr },
+          uPointSize: { value: CONFIG.pointSize }, uNoiseScale: { value: CONFIG.noiseScale },
+          uCurlSpeed: { value: CONFIG.curlSpeed }, uScatterStrength: { value: CONFIG.scatterStrength },
+          uPlaneSize: { value: new THREE.Vector2(PLANE, PLANE) }, uPointer: { value: new THREE.Vector2(0, 0) },
+          uPointerStrength: { value: 0 }, uTilt: { value: new THREE.Vector2(0, 0) }, uTouchTexture: { value: touchTex }
+        }
+      });
+      sync();
+      scene.add(new THREE.Points(geo, mat));
+      const clock = new THREE.Clock();
+      let rafId = 0;
+      function tick() {
+        rafId = 0;
+        const t = clock.getElapsedTime();
+        ptr.strength += ((ptr.active ? 1 : 0) - ptr.strength) * CONFIG.pointerLerp;
+        ptr.tx += ((ptr.active ? (ptr.nx - 0.5) * 0.35 : 0) - ptr.tx) * 0.06;
+        ptr.ty += ((ptr.active ? (ptr.ny - 0.5) * 0.30 : 0) - ptr.ty) * 0.06;
+        const settling = t < CONFIG.introDurationSec || ptr.active || (performance.now() - ptr.lastWake < WAKE_IDLE_MS) || ptr.strength > 0.005 || Math.abs(ptr.tx) > 0.002 || Math.abs(ptr.ty) > 0.002;
+        if (settling) {
+          wakeCtx.fillStyle = `rgba(128,128,0,${CONFIG.wakeDecay})`;
+        } else {
+          wakeCtx.fillStyle = 'rgb(128,128,0)';
+          ptr.strength = 0; ptr.tx = 0; ptr.ty = 0;
+        }
+        wakeCtx.fillRect(0, 0, TEX_SIZE, TEX_SIZE);
+        touchTex.needsUpdate = true;
+        mat.uniforms.uTime.value = t;
+        mat.uniforms.uIntro.value = Math.min(1, t / CONFIG.introDurationSec);
+        mat.uniforms.uPointer.value.set(ptr.x, ptr.y);
+        mat.uniforms.uPointerStrength.value = ptr.strength;
+        mat.uniforms.uTilt.value.set(ptr.tx, ptr.ty);
+        renderer.render(scene, camera);
+        if (settling) rafId = requestAnimationFrame(tick);
+      }
+      ensureLoop = () => { if (!rafId) rafId = requestAnimationFrame(tick); };
+      tick();
+    };
+    img.src = CONFIG.imageSrc;
+  </script>
+</body>
+</html>
